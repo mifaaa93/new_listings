@@ -1,0 +1,15 @@
+.env
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.log
+.idea/
+.vscode/
+data/*.json
+data/*.log
+credentials/*.json
+!credentials/.gitkeep
+!data/.gitkeep
+_probe.py
+.DS_Store
