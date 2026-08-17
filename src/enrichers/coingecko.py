@@ -7,6 +7,7 @@ from src.config import Settings
 from src.http_client import HttpClient
 from src.links import apply_classified, first_http, telegram_from_handle, twitter_from_handle
 from src.models import ListingCandidate, ProjectLinks
+from src.parser import ticker_variants
 
 logger = logging.getLogger(__name__)
 
@@ -56,19 +57,26 @@ class CoinGeckoEnricher:
         return links
 
     def _search(self, candidate: ListingCandidate) -> dict | None:
-        query = candidate.name or candidate.ticker
-        time.sleep(self._pause)
-        try:
-            payload = self.http.get_json(
-                f"{self.base}/search",
-                params={"query": query},
-                headers=self._headers(),
-            )
-        except Exception:
-            logger.exception("CoinGecko search failed for %s", query)
-            return None
-        coins = payload.get("coins") or []
-        return self._pick(coins, candidate)
+        queries = []
+        for item in (candidate.ticker, *ticker_variants(candidate.ticker), candidate.name):
+            text = (item or "").strip()
+            if text and text.lower() not in {q.lower() for q in queries}:
+                queries.append(text)
+        for query in queries:
+            time.sleep(self._pause)
+            try:
+                payload = self.http.get_json(
+                    f"{self.base}/search",
+                    params={"query": query},
+                    headers=self._headers(),
+                )
+            except Exception:
+                logger.exception("CoinGecko search failed for %s", query)
+                continue
+            picked = self._pick(payload.get("coins") or [], candidate)
+            if picked:
+                return picked
+        return None
 
     def _details(self, coin_id: str) -> dict | None:
         time.sleep(self._pause)
@@ -91,19 +99,18 @@ class CoinGeckoEnricher:
 
     @staticmethod
     def _pick(coins: list[dict], candidate: ListingCandidate) -> dict | None:
-        ticker = candidate.ticker.lower()
-        exact = [coin for coin in coins if str(coin.get("symbol") or "").lower() == ticker]
-        pool = exact or coins
-        if not pool:
-            return None
+        symbols = {item.lower() for item in ticker_variants(candidate.ticker)}
+        exact = [coin for coin in coins if str(coin.get("symbol") or "").lower() in symbols]
         name = (candidate.name or "").strip().lower()
+        named = []
         if name:
             named = [
                 coin
-                for coin in pool
+                for coin in coins
                 if name in str(coin.get("name") or "").lower()
                 or str(coin.get("name") or "").lower() in name
             ]
-            if named:
-                pool = named
+        pool = exact or named
+        if not pool:
+            return None
         return min(pool, key=lambda coin: coin.get("market_cap_rank") or 10_000_000)

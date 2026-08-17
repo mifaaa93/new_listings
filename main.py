@@ -8,6 +8,7 @@ from pathlib import Path
 from src.config import load_settings
 from src.pipeline import ListingPipeline
 from src.telegram_log import TelegramNotifier, attach_telegram_logging, test_message
+from src.tg_admins import run_telegram_admins
 
 
 def setup_logging(level: str, log_file: Path) -> None:
@@ -35,10 +36,48 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--lookback-days", type=int, default=0, help="Override LOOKBACK_DAYS")
     parser.add_argument("--telegram-test", action="store_true", help="Send a test message to Telegram and exit")
+    parser.add_argument(
+        "--tg-admins",
+        action="store_true",
+        help="Only parse Telegram owners/admins for unprocessed rows",
+    )
+    parser.add_argument(
+        "--skip-tg-admins",
+        action="store_true",
+        help="Skip Telegram admin parse after listings",
+    )
+    parser.add_argument(
+        "--re-enrich",
+        action="store_true",
+        help="Fill empty website/social/CG/CMC cells for existing listing rows",
+    )
     return parser.parse_args()
 
 
-def run_cycle(settings, exchanges: list[str] | None, notifier: TelegramNotifier | None = None) -> None:
+def run_tg_admins(settings) -> None:
+    log = logging.getLogger(__name__)
+    try:
+        stats = run_telegram_admins(settings)
+        log.info(
+            "Telegram admins: pending=%s yes=%s skip=%s error=%s rows=%s stopped=%s",
+            stats.get("pending", 0),
+            stats.get("yes", 0),
+            stats.get("skip", 0),
+            stats.get("error", 0),
+            stats.get("admins", 0),
+            stats.get("stopped", 0),
+        )
+    except Exception:
+        log.exception("Telegram admin parse failed")
+        raise
+
+
+def run_cycle(
+    settings,
+    exchanges: list[str] | None,
+    notifier: TelegramNotifier | None = None,
+    parse_admins: bool = True,
+) -> None:
     log = logging.getLogger(__name__)
     try:
         rows = ListingPipeline(settings).run(exchanges)
@@ -53,6 +92,8 @@ def run_cycle(settings, exchanges: list[str] | None, notifier: TelegramNotifier 
                 row.telegram_url or "-",
                 row.twitter_x_url or "-",
             )
+        if parse_admins and not settings.dry_run:
+            run_tg_admins(settings)
     except Exception:
         log.exception("Collector run failed")
         raise
@@ -86,6 +127,30 @@ def main() -> int:
         logging.getLogger(__name__).info("Telegram test message sent")
         return 0
 
+    if args.re_enrich:
+        try:
+            updated = ListingPipeline(settings).re_enrich_empty_rows()
+            logging.getLogger(__name__).info("Re-enrich done: updated %s rows", updated)
+            if notifier:
+                notifier.flush()
+            return 0
+        except Exception:
+            logging.getLogger(__name__).exception("Re-enrich failed")
+            if notifier:
+                notifier.flush()
+            return 1
+
+    if args.tg_admins:
+        try:
+            run_tg_admins(settings)
+            if notifier:
+                notifier.flush()
+            return 0
+        except Exception:
+            if notifier:
+                notifier.flush()
+            return 1
+
     exchanges = [item.strip() for item in args.exchanges.split(",") if item.strip()] or None
     logging.getLogger(__name__).info(
         "Starting collector exchanges=%s lookback=%sd dry_run=%s telegram=%s",
@@ -100,12 +165,12 @@ def main() -> int:
         from apscheduler.triggers.cron import CronTrigger
 
         try:
-            run_cycle(settings, exchanges, notifier)
+            run_cycle(settings, exchanges, notifier, parse_admins=not args.skip_tg_admins)
             scheduler = BlockingScheduler(timezone=settings.timezone)
             scheduler.add_job(
                 run_cycle,
                 CronTrigger.from_crontab(settings.schedule_cron, timezone=settings.timezone),
-                args=[settings, exchanges, notifier],
+                args=[settings, exchanges, notifier, not args.skip_tg_admins],
                 id="daily-listings",
                 max_instances=1,
                 coalesce=True,
@@ -125,7 +190,7 @@ def main() -> int:
             return 1
 
     try:
-        run_cycle(settings, exchanges, notifier)
+        run_cycle(settings, exchanges, notifier, parse_admins=not args.skip_tg_admins)
         return 0
     except Exception:
         return 1

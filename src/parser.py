@@ -102,6 +102,15 @@ def normalize_ticker(ticker: str) -> str:
     return re.sub(r"[^A-Z0-9]", "", ticker.upper())
 
 
+def ticker_variants(ticker: str) -> list[str]:
+    """Gate stock tokens often add a trailing G (ZHIPUG → ZHIPU)."""
+    ticker = normalize_ticker(ticker)
+    variants = [ticker]
+    if len(ticker) > 3 and ticker.endswith("G") and not ticker.endswith(("3L", "3S", "5L", "5S")):
+        variants.append(ticker[:-1])
+    return variants
+
+
 def is_project_ticker(ticker: str, skip_tickers: set[str] | None = None) -> bool:
     ticker = normalize_ticker(ticker)
     if len(ticker) < 2 or len(ticker) > 15:

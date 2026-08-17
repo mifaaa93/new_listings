@@ -130,6 +130,52 @@ python main.py --telegram-test
 
 В чат уходят старт/финиш прогона, новые токены, обновления бирж и **все ошибки** с traceback.
 
+### 6. Telegram user-аккаунт для админов групп
+
+Нужен один обычный аккаунт Telegram (не бот). Сессия хранится JSON-строкой в `.env`.
+
+1. [my.telegram.org](https://my.telegram.org) → API development tools → `api_id` и `api_hash`.
+2. В `.env`:
+
+```
+TELEGRAM_API_ID=123456
+TELEGRAM_API_HASH=...
+TELEGRAM_PHONE=+380...
+```
+
+3. Авторизация (один раз, введёт код из Telegram):
+
+```powershell
+python tg_auth.py --write-env
+```
+
+Скрипт запишет `TELEGRAM_USER_JSON` — больше телефон и код не нужны.
+
+После листингов парсер сам проходит строки, где есть `telegram_url` и `tg_processed` ещё `no`.  
+Только админы, без нового сбора бирж:
+
+```powershell
+python main.py --tg-admins
+```
+
+Пропустить админов после листингов: `python main.py --once --skip-tg-admins`.
+
+В листе `Listings` остаётся только `tg_processed` (`no` / `yes` / `skip` / `error`).
+
+Админы пишутся в отдельный лист `Admins` (имя задаётся `GOOGLE_ADMINS_WORKSHEET_NAME`):
+
+| поле | смысл |
+|---|---|
+| contact_username | username без @ |
+| token_name | тикер |
+| project_name | имя проекта |
+| telegram_group_link | ссылка на группу |
+| contact_role | `owner` / `admin` |
+| custom_role | кастомный титул в Telegram |
+| contact_display_name | имя (first name) |
+
+`skip` — это не группа (личный чат или канал без discussion). Такие строки повторно не трогаются. `error` будет повторён в следующем прогоне.
+
 ## Запуск
 
 ```powershell

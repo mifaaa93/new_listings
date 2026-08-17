@@ -55,7 +55,25 @@ SHEET_HEADERS = [
     "listed_at",
     "collected_at",
     "source",
+    "tg_processed",
 ]
+
+ADMIN_SHEET_HEADERS = [
+    "contact_username",
+    "token_name",
+    "project_name",
+    "telegram_group_link",
+    "contact_role",
+    "custom_role",
+    "contact_display_name",
+]
+
+TG_STATUS_NO = "no"
+TG_STATUS_YES = "yes"
+TG_STATUS_SKIP = "skip"
+TG_STATUS_ERROR = "error"
+TG_PENDING_STATUSES = {"", TG_STATUS_NO, TG_STATUS_ERROR, "нет", "не обработано", "ошибка"}
+TG_DONE_STATUSES = {TG_STATUS_YES, TG_STATUS_SKIP, "да", "обработано", "пропуск"}
 
 
 @dataclass(slots=True)
@@ -128,6 +146,7 @@ class ListingRow:
     listed_at: float | str = ""
     collected_at: float | str = ""
     source: str = ""
+    tg_processed: str = TG_STATUS_NO
 
     def as_sheet_row(self) -> list[str | float]:
         return [getattr(self, name) for name in SHEET_HEADERS]

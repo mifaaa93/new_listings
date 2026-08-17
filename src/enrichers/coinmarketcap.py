@@ -7,6 +7,7 @@ from src.config import Settings
 from src.http_client import HttpClient
 from src.links import apply_classified, first_http
 from src.models import ListingCandidate, ProjectLinks
+from src.parser import ticker_variants
 
 logger = logging.getLogger(__name__)
 
@@ -21,26 +22,29 @@ class CoinMarketCapEnricher:
         links = ProjectLinks()
         if not self.settings.coinmarketcap_api_key:
             return links
-        time.sleep(0.5)
-        try:
-            payload = self.http.get_json(
-                f"{self.base}/v2/cryptocurrency/info",
-                params={"symbol": candidate.ticker},
-                headers={"X-CMC_PRO_API_KEY": self.settings.coinmarketcap_api_key},
-            )
-        except Exception as exc:
-            status = getattr(getattr(exc, "response", None), "status_code", None)
-            if status in {400, 404}:
-                logger.info("CoinMarketCap has no match for %s", candidate.ticker)
-                return links
-            logger.exception("CoinMarketCap lookup failed for %s", candidate.ticker)
-            return links
-
-        data = (payload.get("data") or {}).get(candidate.ticker.upper()) or []
-        if isinstance(data, dict):
-            data = [data]
-        coin = self._pick(data, candidate)
+        coin = None
+        for symbol in ticker_variants(candidate.ticker):
+            time.sleep(0.5)
+            try:
+                payload = self.http.get_json(
+                    f"{self.base}/v2/cryptocurrency/info",
+                    params={"symbol": symbol},
+                    headers={"X-CMC_PRO_API_KEY": self.settings.coinmarketcap_api_key},
+                )
+            except Exception as exc:
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                if status in {400, 404}:
+                    continue
+                logger.exception("CoinMarketCap lookup failed for %s", symbol)
+                continue
+            data = (payload.get("data") or {}).get(symbol.upper()) or []
+            if isinstance(data, dict):
+                data = [data]
+            coin = self._pick(data, candidate)
+            if coin:
+                break
         if not coin:
+            logger.info("CoinMarketCap has no match for %s", candidate.ticker)
             return links
 
         slug = coin.get("slug")

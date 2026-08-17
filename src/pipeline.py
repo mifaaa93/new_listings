@@ -8,7 +8,7 @@ from src.enrichers.coinmarketcap import CoinMarketCapEnricher
 from src.enrichers.coingecko import CoinGeckoEnricher
 from src.exchanges import COLLECTORS
 from src.http_client import HttpClient
-from src.models import ListingCandidate, ListingRow, ProjectLinks, format_exchanges
+from src.models import TG_STATUS_NO, ListingCandidate, ListingRow, ProjectLinks, format_exchanges
 from src.parser import to_sheets_datetime, utcnow
 from src.sheet import SheetStore
 from src.state import StateStore
@@ -134,6 +134,46 @@ class ListingPipeline:
             links.token_name = candidate.name or candidate.ticker
         return links
 
+    def re_enrich_empty_rows(self) -> int:
+        sheet = SheetStore(self.settings)
+        targets = sheet.empty_link_rows()
+        logger.info("Re-enrich empty rows: %s", len(targets))
+        updated = 0
+        for item in targets:
+            candidate = ListingCandidate(
+                ticker=item["ticker"],
+                exchange=item.get("exchange") or "",
+                name=item.get("token_name") or "",
+            )
+            logger.info("Re-enriching %s (%s)", candidate.ticker, candidate.name or "-")
+            try:
+                links = self._enrich(candidate)
+            except Exception:
+                logger.exception("Re-enrich failed for %s", candidate.ticker)
+                continue
+            fields = {
+                "coinmarketcap_url": links.coinmarketcap_url,
+                "coingecko_url": links.coingecko_url,
+                "website": links.website,
+                "telegram_url": links.telegram_url,
+                "twitter_x_url": links.twitter_x_url,
+                "linkedin_url": links.linkedin_url,
+                "discord_url": links.discord_url,
+                "other_social_links": " | ".join(links.other_social_links),
+            }
+            if any(fields.values()):
+                sheet.update_listing_links(item["row"], fields)
+                updated += 1
+                logger.info(
+                    "  filled %s site=%s tg=%s x=%s cmc=%s",
+                    candidate.ticker,
+                    links.website or "-",
+                    links.telegram_url or "-",
+                    links.twitter_x_url or "-",
+                    links.coinmarketcap_url or "-",
+                )
+        return updated
+
     def _to_row(self, candidate: ListingCandidate, links: ProjectLinks) -> ListingRow:
         return ListingRow(
             token_name=links.token_name or candidate.ticker,
@@ -151,4 +191,5 @@ class ListingPipeline:
             listed_at=to_sheets_datetime(candidate.listed_at, self.settings.timezone),
             collected_at=to_sheets_datetime(utcnow(), self.settings.timezone),
             source=candidate.source,
+            tg_processed=TG_STATUS_NO,
         )

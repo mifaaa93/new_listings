@@ -25,6 +25,7 @@ SECTION_ORDER = (
     "OKX",
     "Sheet",
     "Enrich",
+    "Telegram",
     "Result",
     "Scheduler",
     "App",
@@ -210,6 +211,8 @@ def section_for(record: logging.LogRecord) -> str:
         if f"{title} returned" in message:
             return title
 
+    if name.startswith("src.tg_admins") or name.endswith("tg_admins"):
+        return "Telegram"
     if name.startswith("src.enrichers") or "enrich" in lowered:
         return "Enrich"
     if name.startswith("src.sheet") or "sheet" in lowered or "dedupe" in lowered or "compacted" in lowered:
