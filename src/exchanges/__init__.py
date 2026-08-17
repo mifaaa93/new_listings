@@ -1,3 +1,4 @@
+from src.exchanges.binance import BinanceCollector
 from src.exchanges.gate import GateCollector
 from src.exchanges.kucoin import KucoinCollector
 from src.exchanges.mexc import MexcCollector
@@ -8,4 +9,5 @@ COLLECTORS = {
     "kucoin": KucoinCollector,
     "gate": GateCollector,
     "okx": OkxCollector,
+    "binance": BinanceCollector,
 }

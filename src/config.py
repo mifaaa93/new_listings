@@ -128,7 +128,10 @@ def load_settings(env_path: Path | None = None) -> Settings:
         lookback_days=max(1, _as_int(os.getenv("LOOKBACK_DAYS"), 7)),
         schedule_cron=os.getenv("SCHEDULE_CRON", "0 8 * * *").strip() or "0 8 * * *",
         timezone_name=os.getenv("TIMEZONE", "Europe/Kyiv").strip() or "Europe/Kyiv",
-        enabled_exchanges=_as_list(os.getenv("ENABLED_EXCHANGES"), ["mexc", "kucoin", "gate", "okx"]),
+        enabled_exchanges=_as_list(
+            os.getenv("ENABLED_EXCHANGES"),
+            ["mexc", "kucoin", "gate", "okx", "binance"],
+        ),
         state_file=Path(state_file),
         log_file=Path(log_file),
         log_level=os.getenv("LOG_LEVEL", "INFO").strip().upper() or "INFO",

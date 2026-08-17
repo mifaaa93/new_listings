@@ -23,6 +23,7 @@ SECTION_ORDER = (
     "KuCoin",
     "Gate",
     "OKX",
+    "Binance",
     "Sheet",
     "Enrich",
     "Telegram",
@@ -31,7 +32,7 @@ SECTION_ORDER = (
     "App",
 )
 
-EXCHANGE_TITLES = ("MEXC", "KuCoin", "Gate", "OKX")
+EXCHANGE_TITLES = ("MEXC", "KuCoin", "Gate", "OKX", "Binance")
 
 
 def escape(text: str) -> str:
@@ -204,6 +205,8 @@ def section_for(record: logging.LogRecord) -> str:
         return "Gate"
     if name.startswith("src.exchanges.okx"):
         return "OKX"
+    if name.startswith("src.exchanges.binance"):
+        return "Binance"
 
     for title in EXCHANGE_TITLES:
         if message.startswith(f"{title}:") or message.startswith(f"Collecting from {title}"):

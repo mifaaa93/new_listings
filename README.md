@@ -1,6 +1,6 @@
 # New Listings Collector
 
-Ежедневный сбор новых листингов с **MEXC, KuCoin, Gate, OKX**, поиск проекта на CoinGecko / CoinMarketCap и запись в Google Sheet.
+Ежедневный сбор новых листингов с **MEXC, KuCoin, Gate, OKX, Binance**, поиск проекта на CoinGecko / CoinMarketCap и запись в Google Sheet.
 
 Инструмент: **Python**. Без Make.com, без n8n, без платных сервисов.
 
@@ -102,6 +102,7 @@ COINMARKETCAP_API_KEY=ваш_ключ
 | KuCoin | нет | `GET https://api.kucoin.com/api/v3/announcements` |
 | Gate | нет | `GET https://api.gateio.ws/api/v4/spot/currency_pairs` (`buy_start`) |
 | OKX | нет | `GET https://www.okx.com/api/v5/support/announcements` + `instruments` |
+| Binance | нет | CMS catalog 48 (New Cryptocurrency Listing) + `exchangeInfo` |
 
 Если позже понадобятся приватные методы — ключи создаются в кабинетах:
 

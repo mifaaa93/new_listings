@@ -32,7 +32,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--exchanges",
         default="",
-        help="Comma-separated subset: mexc,kucoin,gate,okx",
+        help="Comma-separated subset: mexc,kucoin,gate,okx,binance",
     )
     parser.add_argument("--lookback-days", type=int, default=0, help="Override LOOKBACK_DAYS")
     parser.add_argument("--telegram-test", action="store_true", help="Send a test message to Telegram and exit")

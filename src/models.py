@@ -9,8 +9,9 @@ EXCHANGE_LABELS = {
     "kucoin": "KuCoin",
     "gate": "Gate",
     "okx": "OKX",
+    "binance": "Binance",
 }
-EXCHANGE_ORDER = ["MEXC", "KuCoin", "Gate", "OKX"]
+EXCHANGE_ORDER = ["MEXC", "KuCoin", "Gate", "OKX", "Binance"]
 
 
 def parse_exchanges(value: str | None) -> list[str]:
