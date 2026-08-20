@@ -4,7 +4,6 @@ import logging
 import re
 
 from src.exchanges.base import ExchangeCollector
-from src.models import ListingCandidate
 from src.parser import is_project_ticker, parse_unix
 
 logger = logging.getLogger(__name__)
@@ -23,14 +22,14 @@ class BinanceCollector(ExchangeCollector):
     exchange_info_url = "https://api.binance.com/api/v3/exchangeInfo"
     catalog_id = 48
 
-    def collect(self) -> list[ListingCandidate]:
-        items: list[ListingCandidate] = []
-        items.extend(self._from_announcements())
-        items.extend(self._from_snapshot())
+    def collect(self) -> list:
+        current = self._current_symbols()
+        self.remember_symbols(current)
+        items = self._from_announcements()
         return self.merge(items)
 
-    def _from_announcements(self) -> list[ListingCandidate]:
-        items: list[ListingCandidate] = []
+    def _from_announcements(self) -> list:
+        items: list = []
         for page in range(1, 6):
             payload = self.http.get_json(
                 self.announcements_url,
@@ -66,7 +65,7 @@ class BinanceCollector(ExchangeCollector):
         logger.info("Binance announcements produced %s candidates", len(items))
         return items
 
-    def _from_snapshot(self) -> list[ListingCandidate]:
+    def _current_symbols(self) -> set[str]:
         payload = self.http.get_json(self.exchange_info_url)
         current: set[str] = set()
         for item in payload.get("symbols") or []:
@@ -78,11 +77,4 @@ class BinanceCollector(ExchangeCollector):
             ticker = (item.get("baseAsset") or "").upper()
             if is_project_ticker(ticker, self.settings.skip_tickers):
                 current.add(ticker)
-
-        new_symbols = self.snapshot_new_symbols(current)
-        items = [
-            ListingCandidate(ticker=ticker, exchange=self.name, source="market")
-            for ticker in sorted(new_symbols)
-        ]
-        logger.info("Binance snapshot found %s new symbols", len(items))
-        return items
+        return current

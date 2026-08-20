@@ -28,14 +28,21 @@ LISTING_HINT_RE = re.compile(
     r"world premiere|initial listing|now available|now live|innovation zone)\b",
     re.I,
 )
-SPOT_HINT_RE = re.compile(r"\bspot\b", re.I)
 SKIP_TITLE_RE = re.compile(
     r"futures|perpetual|\bperp\b|x-perp|stock futures|tokenized stock|"
-    r"equity x-perp|delist|dividend|funding rate|copy trade|"
-    r"spot grid|leveraged token|index perpetual|maintenance|"
-    r"cash dividend|contract swap",
+    r"tokenized|tokenised|tradfi|bstocks|gstocks|equity x-perp|"
+    r"delist|dividend|funding rate|copy trade|spot grid|"
+    r"leveraged token|index perpetual|maintenance|"
+    r"cash dividend|contract swap|coming soon|pre-market|"
+    r"deposits and withdrawals",
     re.I,
 )
+STOCK_NAME_RE = re.compile(
+    r"\b(inc\.?|incorporated|corp\.?|corporation|holdings?|"
+    r"tokenized|tokenised|\betf\b|ordinary shares?)\b",
+    re.I,
+)
+STOCK_CATEGORIES = {"gstocks", "stocks", "bstocks", "tokenized-stock", "tokenized_stock"}
 
 NAME_TICKER_RE = re.compile(
     r"([A-Za-z0-9][A-Za-z0-9 .&+]{0,48}?)\s*\(([A-Z0-9]{2,15})\)"
@@ -124,11 +131,42 @@ def is_project_ticker(ticker: str, skip_tickers: set[str] | None = None) -> bool
     return True
 
 
-TOKENIZED_STOCK_RE = re.compile(r"^X[A-Z]{2,5}$")
+TOKENIZED_STOCK_RE = re.compile(r"^X[A-Z]{2,10}$")
+KNOWN_X_TICKERS = {
+    "XAI",
+    "XAUT",
+    "XCH",
+    "XCN",
+    "XDC",
+    "XEC",
+    "XEM",
+    "XEN",
+    "XLM",
+    "XMR",
+    "XNO",
+    "XRP",
+    "XTZ",
+    "XUSD",
+    "XYM",
+    "XYO",
+}
 
 
-def looks_like_tokenized_stock(ticker: str) -> bool:
-    return bool(TOKENIZED_STOCK_RE.match(normalize_ticker(ticker)))
+def looks_like_tokenized_stock(ticker: str, name: str = "") -> bool:
+    ticker = normalize_ticker(ticker)
+    if ticker in KNOWN_X_TICKERS:
+        return False
+    if TOKENIZED_STOCK_RE.match(ticker):
+        return True
+    return bool(name and STOCK_NAME_RE.search(name))
+
+
+def is_stock_category(values) -> bool:
+    if not values:
+        return False
+    if isinstance(values, str):
+        values = [values]
+    return bool({str(item).strip().lower() for item in values} & STOCK_CATEGORIES)
 
 
 def is_listing_title(title: str) -> bool:
@@ -136,7 +174,7 @@ def is_listing_title(title: str) -> bool:
         return False
     if SKIP_TITLE_RE.search(title):
         return False
-    return bool(LISTING_HINT_RE.search(title) or SPOT_HINT_RE.search(title))
+    return bool(LISTING_HINT_RE.search(title))
 
 
 NAME_PREFIX_RE = re.compile(

@@ -3,7 +3,6 @@ from __future__ import annotations
 import logging
 
 from src.exchanges.base import ExchangeCollector
-from src.models import ListingCandidate
 from src.parser import is_project_ticker, parse_unix
 
 logger = logging.getLogger(__name__)
@@ -14,14 +13,16 @@ class MexcCollector(ExchangeCollector):
     announcements_url = "https://api.mexc.com/api/v3/announcements"
     exchange_info_url = "https://api.mexc.com/api/v3/exchangeInfo"
 
-    def collect(self) -> list[ListingCandidate]:
-        items: list[ListingCandidate] = []
-        items.extend(self._from_announcements())
-        items.extend(self._from_snapshot())
+    def collect(self) -> list:
+        first_listed, names, current = self._market_index()
+        self.remember_symbols(current)
+        items = []
+        items.extend(self.apply_market_dates(self._from_announcements(), first_listed))
+        items.extend(self.from_first_pairs(first_listed, names))
         return self.merge(items)
 
-    def _from_announcements(self) -> list[ListingCandidate]:
-        items: list[ListingCandidate] = []
+    def _from_announcements(self) -> list:
+        items: list = []
         for page in range(1, 6):
             payload = self.http.get_json(
                 self.announcements_url,
@@ -59,12 +60,12 @@ class MexcCollector(ExchangeCollector):
             return data.get("details") or []
         return []
 
-    def _from_snapshot(self) -> list[ListingCandidate]:
+    def _market_index(self) -> tuple[dict, dict[str, str], set[str]]:
         payload = self.http.get_json(self.exchange_info_url)
-        symbols = payload.get("symbols") or []
         names: dict[str, str] = {}
         current: set[str] = set()
-        for item in symbols:
+        date_rows: list[tuple[str, object]] = []
+        for item in payload.get("symbols") or []:
             if not item.get("isSpotTradingAllowed"):
                 continue
             ticker = (item.get("baseAsset") or "").upper()
@@ -74,16 +75,5 @@ class MexcCollector(ExchangeCollector):
             full_name = (item.get("fullName") or "").strip()
             if full_name:
                 names[ticker] = full_name
-
-        new_symbols = self.snapshot_new_symbols(current)
-        items = [
-            ListingCandidate(
-                ticker=ticker,
-                exchange=self.name,
-                name=names.get(ticker, ""),
-                source="market",
-            )
-            for ticker in sorted(new_symbols)
-        ]
-        logger.info("MEXC snapshot found %s new symbols", len(items))
-        return items
+            date_rows.append((ticker, parse_unix(item.get("firstOpenTime"))))
+        return self.earliest_dates(date_rows), names, current

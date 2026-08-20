@@ -3,7 +3,6 @@ from __future__ import annotations
 import logging
 
 from src.exchanges.base import ExchangeCollector
-from src.models import ListingCandidate
 from src.parser import is_project_ticker, looks_like_tokenized_stock, parse_unix
 
 logger = logging.getLogger(__name__)
@@ -14,14 +13,16 @@ class OkxCollector(ExchangeCollector):
     announcements_url = "https://www.okx.com/api/v5/support/announcements"
     instruments_url = "https://www.okx.com/api/v5/public/instruments"
 
-    def collect(self) -> list[ListingCandidate]:
-        items: list[ListingCandidate] = []
-        items.extend(self._from_announcements())
-        items.extend(self._from_instruments())
+    def collect(self) -> list:
+        first_listed, names, current = self._market_index()
+        self.remember_symbols(current)
+        items = []
+        items.extend(self.apply_market_dates(self._from_announcements(), first_listed))
+        items.extend(self.from_first_pairs(first_listed, names))
         return self.merge(items)
 
-    def _from_announcements(self) -> list[ListingCandidate]:
-        items: list[ListingCandidate] = []
+    def _from_announcements(self) -> list:
+        items: list = []
         for page in range(1, 4):
             payload = self.http.get_json(
                 self.announcements_url,
@@ -52,39 +53,21 @@ class OkxCollector(ExchangeCollector):
         logger.info("OKX announcements produced %s candidates", len(items))
         return items
 
-    def _from_instruments(self) -> list[ListingCandidate]:
+    def _market_index(self) -> tuple[dict, dict[str, str], set[str]]:
         payload = self.http.get_json(self.instruments_url, params={"instType": "SPOT"})
-        instruments = payload.get("data") or []
         current: set[str] = set()
-        recent: list[ListingCandidate] = []
-        for item in instruments:
+        date_rows: list[tuple[str, object]] = []
+        names: dict[str, str] = {}
+        for item in payload.get("data") or []:
             ticker = (item.get("baseCcy") or "").upper()
+            if not ticker:
+                continue
+            if str(item.get("instCategory") or "") == "3":
+                continue
             if not is_project_ticker(ticker, self.settings.skip_tickers):
                 continue
-            current.add(ticker)
-            listed_at = parse_unix(item.get("listTime"))
-            if listed_at and self.keep_recent(listed_at) and not looks_like_tokenized_stock(ticker):
-                recent.append(
-                    ListingCandidate(
-                        ticker=ticker,
-                        exchange=self.name,
-                        listed_at=listed_at,
-                        source="market",
-                    )
-                )
-
-        snapshot_new = self.snapshot_new_symbols(current)
-        for ticker in snapshot_new:
             if looks_like_tokenized_stock(ticker):
                 continue
-            if any(item.ticker == ticker for item in recent):
-                continue
-            recent.append(
-                ListingCandidate(
-                    ticker=ticker,
-                    exchange=self.name,
-                    source="market",
-                )
-            )
-        logger.info("OKX instruments produced %s recent/new candidates", len(recent))
-        return recent
+            current.add(ticker)
+            date_rows.append((ticker, parse_unix(item.get("listTime"))))
+        return self.earliest_dates(date_rows), names, current

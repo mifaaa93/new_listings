@@ -67,11 +67,34 @@ def build_client(settings: Settings):
     )
 
 
+def _chat_title(chat, fallback: str) -> str:
+    if chat is None:
+        return fallback
+    return chat.title or chat.first_name or (str(chat.id) if getattr(chat, "id", None) else fallback)
+
+
+def _is_preview(chat) -> bool:
+    return bool(getattr(chat, "is_preview", False) or not getattr(chat, "id", None))
+
+
+def _is_private_chat(chat) -> bool:
+    if chat is None or _is_preview(chat):
+        return True
+    if (getattr(chat, "username", None) or "").strip():
+        return False
+    if getattr(chat, "usernames", None):
+        return False
+    if getattr(chat, "is_public", False):
+        return False
+    return True
+
+
 async def collect_admins(client, chat, project: dict) -> list[list[str]]:
     from pyrogram import enums
 
+    target = chat.id if getattr(chat, "id", None) else chat
     rows: list[list[str]] = []
-    async for member in client.get_chat_members(chat.id, filter=enums.ChatMembersFilter.ADMINISTRATORS):
+    async for member in client.get_chat_members(target, filter=enums.ChatMembersFilter.ADMINISTRATORS):
         user = member.user
         if user is None or user.is_bot:
             continue
@@ -85,40 +108,148 @@ async def collect_admins(client, chat, project: dict) -> list[list[str]]:
     return rows
 
 
+async def ensure_joined(client, chat_ref, chat=None):
+    from pyrogram.errors import (
+        ChannelPrivate,
+        FloodWait,
+        InviteHashExpired,
+        InviteHashInvalid,
+        InviteRequestSent,
+        UserAlreadyParticipant,
+        UserBannedInChannel,
+    )
+    from pyrogram.types import (
+        ChatJoinResultGuardBotApprovalRequired,
+        ChatJoinResultRequestSent,
+        ChatJoinResultSuccess,
+    )
+
+    try:
+        result = await client.join_chat(chat_ref)
+    except UserAlreadyParticipant:
+        if chat is None or _is_preview(chat):
+            chat = await client.get_chat(chat_ref)
+        return chat, False
+    except InviteRequestSent:
+        logger.info("Telegram join request pending: %s", chat_ref)
+        return None, False
+    except (InviteHashExpired, InviteHashInvalid):
+        logger.info("Telegram invite is invalid or expired: %s", chat_ref)
+        return None, False
+    except (ChannelPrivate, UserBannedInChannel) as exc:
+        logger.info("Telegram join denied for %s: %s", chat_ref, exc)
+        return None, False
+    except FloodWait:
+        raise
+    except Exception as exc:
+        logger.info("Telegram join failed for %s: %s", chat_ref, exc)
+        if chat is not None and not _is_preview(chat):
+            return chat, False
+        return None, False
+
+    if isinstance(result, ChatJoinResultRequestSent):
+        logger.info("Telegram join request pending: %s", chat_ref)
+        return None, False
+    if isinstance(result, ChatJoinResultGuardBotApprovalRequired):
+        logger.info("Telegram join requires guard bot approval: %s", chat_ref)
+        return None, False
+
+    joined = None
+    if isinstance(result, ChatJoinResultSuccess) and getattr(result, "chat", None):
+        joined = result.chat
+    elif getattr(result, "id", None):
+        joined = result
+
+    refresh_ref = getattr(joined, "id", None) or chat_ref
+    try:
+        joined = await client.get_chat(refresh_ref)
+    except Exception:
+        if joined is None:
+            joined = chat
+
+    logger.info("Joined Telegram chat: %s", _chat_title(joined, str(chat_ref)))
+    return joined, True
+
+
+async def leave_joined(client, chat) -> None:
+    chat_id = getattr(chat, "id", None)
+    if not chat_id:
+        return
+    try:
+        await client.leave_chat(chat_id)
+        logger.info("Left Telegram chat: %s", _chat_title(chat, str(chat_id)))
+    except Exception as exc:
+        logger.info("Leave skipped/failed for %s: %s", _chat_title(chat, str(chat_id)), exc)
+
+
 async def process_project(client, project: dict, settings: Settings) -> dict:
     from pyrogram import enums
+    from pyrogram.errors import InviteHashExpired, InviteHashInvalid, UsernameInvalid, UsernameNotOccupied
 
     chat_ref = normalize_chat_ref(project["telegram_url"])
-    chat = await client.get_chat(chat_ref)
-    title = chat.title or chat.first_name or str(chat.id)
-
-    if chat.type == enums.ChatType.CHANNEL:
-        if not chat.linked_chat:
-            logger.info("Skip channel without discussion chat: %s", title)
+    joined_chats: list = []
+    try:
+        try:
+            chat = await client.get_chat(chat_ref)
+        except (UsernameInvalid, UsernameNotOccupied):
+            logger.info("Telegram group does not exist: %s", project["telegram_url"])
             return {"processed": TG_STATUS_SKIP, "admins": []}
-        logger.info("Using discussion chat of channel %s", title)
+        except (InviteHashExpired, InviteHashInvalid):
+            logger.info("Telegram invite is invalid or expired: %s", project["telegram_url"])
+            return {"processed": TG_STATUS_SKIP, "admins": []}
+
+        group_types = {enums.ChatType.GROUP, enums.ChatType.SUPERGROUP}
+        if hasattr(enums.ChatType, "FORUM"):
+            group_types.add(enums.ChatType.FORUM)
+
+        if _is_private_chat(chat):
+            joined_chat, did_join = await ensure_joined(client, chat_ref, chat)
+            if joined_chat is not None:
+                chat = joined_chat
+            if did_join:
+                joined_chats.append(chat)
+            if chat is None or _is_preview(chat):
+                logger.info("Telegram group is not accessible: %s", project["telegram_url"])
+                return {"processed": TG_STATUS_SKIP, "admins": []}
+
+        title = _chat_title(chat, str(chat_ref))
+
+        if chat.type == enums.ChatType.CHANNEL:
+            if not chat.linked_chat:
+                logger.info("Skip channel without discussion chat: %s", title)
+                return {"processed": TG_STATUS_SKIP, "admins": []}
+            logger.info("Using discussion chat of channel %s", title)
+            discussion = chat.linked_chat
+            if _is_private_chat(discussion):
+                joined_discussion, did_join = await ensure_joined(
+                    client, discussion.id, discussion
+                )
+                if joined_discussion is not None:
+                    discussion = joined_discussion
+                if did_join:
+                    joined_chats.append(discussion)
+                if discussion is None or _is_preview(discussion):
+                    logger.info(
+                        "Telegram discussion chat is not accessible: %s",
+                        project["telegram_url"],
+                    )
+                    return {"processed": TG_STATUS_SKIP, "admins": []}
+            return {
+                "processed": TG_STATUS_YES,
+                "admins": await collect_admins(client, discussion, project),
+            }
+
+        if chat.type not in group_types:
+            logger.info("Skip non-group chat %s (%s)", title, chat.type)
+            return {"processed": TG_STATUS_SKIP, "admins": []}
+
         return {
             "processed": TG_STATUS_YES,
-            "admins": await collect_admins(client, chat.linked_chat, project),
+            "admins": await collect_admins(client, chat, project),
         }
-
-    group_types = {enums.ChatType.GROUP, enums.ChatType.SUPERGROUP}
-    if hasattr(enums.ChatType, "FORUM"):
-        group_types.add(enums.ChatType.FORUM)
-    if chat.type not in group_types:
-        logger.info("Skip non-group chat %s (%s)", title, chat.type)
-        return {"processed": TG_STATUS_SKIP, "admins": []}
-
-    if settings.telegram_join_chats:
-        try:
-            await client.join_chat(chat_ref)
-        except Exception as exc:
-            logger.info("Join skipped/failed for %s: %s", chat_ref, exc)
-
-    return {
-        "processed": TG_STATUS_YES,
-        "admins": await collect_admins(client, chat, project),
-    }
+    finally:
+        for item in reversed(joined_chats):
+            await leave_joined(client, item)
 
 
 async def process_project_with_retry(client, project: dict, settings: Settings) -> dict:

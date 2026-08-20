@@ -9,7 +9,7 @@ from src.enrichers.coingecko import CoinGeckoEnricher
 from src.exchanges import COLLECTORS
 from src.http_client import HttpClient
 from src.models import TG_STATUS_NO, ListingCandidate, ListingRow, ProjectLinks, format_exchanges
-from src.parser import to_sheets_datetime, utcnow
+from src.parser import is_recent, to_sheets_datetime, utcnow
 from src.sheet import SheetStore
 from src.state import StateStore
 
@@ -44,6 +44,18 @@ class ListingPipeline:
             candidates.extend(found)
 
         candidates = self._merge_by_ticker(candidates)
+        dated: list[ListingCandidate] = []
+        for candidate in candidates:
+            if candidate.listed_at and is_recent(candidate.listed_at, self.settings.lookback_days):
+                dated.append(candidate)
+                continue
+            logger.info(
+                "Drop %s: missing or old first-pair date (%s)",
+                candidate.ticker,
+                candidate.listed_at or "none",
+            )
+        logger.info("Candidates after recency filter: %s / %s", len(dated), len(candidates))
+        candidates = dated
         sheet: SheetStore | None = None
         existing: dict[str, dict] = {}
         if not self.settings.dry_run:

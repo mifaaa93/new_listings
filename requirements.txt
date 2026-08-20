@@ -8,3 +8,4 @@ beautifulsoup4>=4.12.3
 lxml>=5.3.0
 tzdata>=2024.2
 kurigram>=2.2.0
+TgCrypto-pyrofork>=1.2.8
